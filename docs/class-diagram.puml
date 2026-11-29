@@ -1,0 +1,444 @@
+@startuml graph-visualizer-class-diagram
+title Graph Visualizer - Class Diagram (checkpoint)
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam class {
+  BackgroundColor #FEFEFE
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BackgroundColor #F7F9FC
+  BorderColor #7A8CA5
+}
+hide empty members
+
+' =====================================================================
+' API  (Python library; a dependency of the platform and of all plugins)
+' =====================================================================
+package "api" as api {
+
+  package "api.model" as api_model {
+
+    class Graph {
+      - directed: bool
+      - nodes_by_id: dict[str, Node]
+      - edges_by_id: dict[str, Edge]
+      + is_directed(): bool
+      + nodes(): list[Node]
+      + edges(): list[Edge]
+      + get_node(node_id: str): Node
+      + get_edge(edge_id: str): Edge
+      + add_node(node: Node): None
+      + add_edge(edge: Edge): None
+      + remove_node(node_id: str): None
+      + remove_edge(edge_id: str): None
+      + neighbors(node_id: str): list[Node]
+      + is_connected(): bool
+      + has_cycle(): bool
+      + subgraph(nodes: Iterable[Node]): Graph
+    }
+
+    class Node {
+      + id: str
+      + attributes: dict[str, AttributeValue]
+      + get_attribute(name: str): AttributeValue
+      + set_attribute(name: str, value: AttributeValue): None
+      + has_attribute(name: str): bool
+    }
+
+    class Edge {
+      + id: str
+      + source: Node
+      + target: Node
+      + attributes: dict[str, AttributeValue]
+    }
+
+    note bottom of Node
+      AttributeValue = int | str | float | date
+      (date = datetime.date; values are NOT all stored as str)
+    end note
+
+    note bottom of Graph
+      Directedness belongs to the whole graph.
+      Multiple edges and self-loops are allowed.
+      subgraph() shares Node objects with the original;
+      an edge is kept only if both its endpoints are kept.
+    end note
+  }
+
+  package "api.plugin" as api_plugin {
+
+    class PluginParameter {
+      + name: str
+      + description: str
+      + value_type: type
+      + required: bool
+      + default: Any
+    }
+
+    abstract class Plugin {
+      + {abstract} identifier(): str
+      + {abstract} name(): str
+    }
+
+    abstract class DataSourcePlugin {
+      + {abstract} parameters(): list[PluginParameter]
+      + {abstract} load(params: dict[str, Any]): Graph
+      + validate_params(params: dict[str, Any]): None
+    }
+
+    abstract class VisualizerPlugin {
+      + {abstract} render(graph: Graph): str
+    }
+
+    class VisualizerConfig {
+      + node_shape: str
+      + node_color: str
+      + edge_color: str
+      + label_attribute: str
+      + show_arrows: bool
+    }
+
+    abstract class ConfigurableVisualizer <<Template Method>> {
+      + config: VisualizerConfig
+      + render(graph: Graph): str
+      # {abstract} render_node(node: Node): str
+      # {abstract} render_edge(edge: Edge, directed: bool): str
+      # render_container(body: str): str
+    }
+
+    class ValueConverter <<utility>> {
+      + {static} convert(raw: str): AttributeValue
+      + {static} convert_to(raw: str, target: type): AttributeValue
+    }
+
+    note bottom of VisualizerPlugin
+      Two approaches (Developer Experience):
+      1) extend ConfigurableVisualizer + VisualizerConfig
+         (least code, the platform does the rest)
+      2) extend VisualizerPlugin directly
+         (full control over the generated HTML)
+      The returned HTML/SVG marks every node with
+      data-node-id so the platform (JS/D3) can sync
+      selection across Main, Tree and Bird view.
+    end note
+  }
+
+  package "api.exceptions" as api_exc {
+    class GraphError <<exception>>
+    class DuplicateIdError <<exception>>
+    class NodeNotFoundError <<exception>>
+    class EdgeNotFoundError <<exception>>
+    class PluginError <<exception>>
+    class InvalidParameterError <<exception>>
+    class DataSourceError <<exception>>
+  }
+}
+
+' =====================================================================
+' PLATFORM (Core)  (library; depends on api)
+' =====================================================================
+package "platform (core)" as platform {
+
+  class GraphService <<Facade>> {
+    - registry: PluginRegistry
+    - workspaces: WorkspaceManager
+    + list_data_sources(): list[DataSourcePlugin]
+    + list_visualizers(): list[VisualizerPlugin]
+    + create_workspace(data_source_id: str, params: dict[str, Any]): Workspace
+    + visualize(workspace_id: str, visualizer_id: str): str
+    + search(workspace_id: str, text: str): Workspace
+    + filter(workspace_id: str, expression: str): Workspace
+    + undo(workspace_id: str): Workspace
+    + reset(workspace_id: str): Workspace
+  }
+
+  class PluginLoader {
+    + DATA_SOURCE_GROUP: str
+    + VISUALIZER_GROUP: str
+    + load_data_sources(): list[DataSourcePlugin]
+    + load_visualizers(): list[VisualizerPlugin]
+  }
+
+  class PluginRegistry {
+    - data_sources: dict[str, DataSourcePlugin]
+    - visualizers: dict[str, VisualizerPlugin]
+    + register_data_source(plugin: DataSourcePlugin): None
+    + register_visualizer(plugin: VisualizerPlugin): None
+    + get_data_source(identifier: str): DataSourcePlugin
+    + get_visualizer(identifier: str): VisualizerPlugin
+    + data_sources(): list[DataSourcePlugin]
+    + visualizers(): list[VisualizerPlugin]
+    + load_from(loader: PluginLoader): None
+  }
+
+  class WorkspaceManager {
+    - workspaces: dict[str, Workspace]
+    + create(data_source_id: str, params: dict[str, Any], graph: Graph): Workspace
+    + get(workspace_id: str): Workspace
+    + remove(workspace_id: str): None
+    + all(): list[Workspace]
+  }
+
+  class Workspace {
+    + id: str
+    + data_source_id: str
+    + parameters: dict[str, Any]
+    - source_graph: Graph
+    - queries: list[GraphQuery]
+    + current_graph(): Graph
+    + apply(query: GraphQuery): Graph
+    + undo(): Graph
+    + reset(): Graph
+  }
+
+  abstract class GraphQuery <<Strategy>> {
+    + {abstract} apply(graph: Graph): Graph
+  }
+
+  class SearchQuery {
+    + text: str
+    + apply(graph: Graph): Graph
+  }
+
+  class FilterQuery {
+    + attribute: str
+    + comparator: Comparator
+    + raw_value: str
+    + {static} parse(expression: str): FilterQuery
+    + apply(graph: Graph): Graph
+  }
+
+  enum Comparator {
+    EQ
+    NE
+    GT
+    GE
+    LT
+    LE
+    + {static} from_symbol(symbol: str): Comparator
+    + compare(left: Any, right: Any): bool
+  }
+
+  class InvalidQueryError <<exception>>
+  class FilterTypeError <<exception>>
+
+  note bottom of Workspace
+    Workspace = data source + active search/filter
+    queries (successive application: G1 -> G2 -> G3 ...).
+    undo() removes the last query, reset() returns to G1.
+  end note
+
+  note bottom of FilterQuery
+    Single condition: <attribute> <comparator> <value>.
+    The value is converted to the type of each node's
+    attribute; a node that fails the conversion or lacks
+    the attribute does not match. FilterTypeError is raised
+    only if the conversion fails for every node that has
+    the attribute.
+  end note
+
+  note bottom of SearchQuery
+    Case-insensitive "contains" on attribute names
+    and on str(value) of attribute values.
+  end note
+}
+
+' =====================================================================
+' PLUGINS  (depend only on api)
+' =====================================================================
+package "data_source_plugin-1  (JSON - social network)" as ds1 {
+  class JsonDataSourcePlugin {
+    + identifier(): str
+    + name(): str
+    + parameters(): list[PluginParameter]
+    + load(params: dict[str, Any]): Graph
+  }
+  class JsonGraphBuilder {
+    + build(document: dict): Graph
+    - resolve_references(): None
+  }
+}
+
+package "data_source_plugin-2  (CSV - flights)" as ds2 {
+  class CsvDataSourcePlugin {
+    + identifier(): str
+    + name(): str
+    + parameters(): list[PluginParameter]
+    + load(params: dict[str, Any]): Graph
+  }
+  class CsvGraphBuilder {
+    + build(rows: list[dict[str, str]]): Graph
+  }
+}
+
+package "simple_visualizer" as simple {
+  class SimpleVisualizerPlugin {
+    + identifier(): str
+    + name(): str
+    # render_node(node: Node): str
+    # render_edge(edge: Edge, directed: bool): str
+  }
+}
+
+package "block_visualizer" as block {
+  class BlockVisualizerPlugin {
+    + identifier(): str
+    + name(): str
+    # render_node(node: Node): str
+    # render_edge(edge: Edge, directed: bool): str
+  }
+}
+
+note bottom of BlockVisualizerPlugin
+  Visualizer plugins may use jinja2 templates
+  to generate the HTML string.
+end note
+
+' =====================================================================
+' TESTS  (pytest; Stub objects for platform <-> plugin communication)
+' =====================================================================
+package "api / tests" as api_tests {
+  class TestGraphModel <<test>>
+}
+
+package "platform / tests" as platform_tests {
+  class StubDataSourcePlugin <<Stub>> {
+    + graph_to_return: Graph
+    + load_called: bool
+    + received_params: dict[str, Any]
+    + load(params: dict[str, Any]): Graph
+  }
+  class StubVisualizerPlugin <<Stub>> {
+    + html_to_return: str
+    + received_graph: Graph
+    + render(graph: Graph): str
+  }
+  class TestSearchAndFilter <<test>>
+  class TestPluginCommunication <<test>>
+}
+
+' =====================================================================
+' GRAPH EXPLORER  (Django; depends on the platform and all plugins)
+' =====================================================================
+package "graph_explorer  (Django)" as explorer {
+  class PlatformConfig <<AppConfig>> {
+    + service: GraphService
+    + ready(): None
+  }
+  class views <<module>> {
+    + index(request): HttpResponse
+    + load_graph(request): HttpResponse
+    + visualize(request): HttpResponse
+    + search(request): HttpResponse
+    + filter(request): HttpResponse
+    + undo(request): HttpResponse
+    + reset(request): HttpResponse
+  }
+}
+
+' =====================================================================
+' RELATIONS - api.model
+' =====================================================================
+Graph "1" *-- "0..*" Node : contains
+Graph "1" *-- "0..*" Edge : contains
+Edge "*" --> "1" Node : source
+Edge "*" --> "1" Node : target
+Graph ..> DuplicateIdError : <<throws>>
+Graph ..> NodeNotFoundError : <<throws>>
+Graph ..> EdgeNotFoundError : <<throws>>
+
+GraphError <|-- DuplicateIdError
+GraphError <|-- NodeNotFoundError
+GraphError <|-- EdgeNotFoundError
+PluginError <|-- InvalidParameterError
+PluginError <|-- DataSourceError
+
+' =====================================================================
+' RELATIONS - api.plugin
+' =====================================================================
+Plugin <|-- DataSourcePlugin
+Plugin <|-- VisualizerPlugin
+VisualizerPlugin <|-- ConfigurableVisualizer
+ConfigurableVisualizer o-- VisualizerConfig
+DataSourcePlugin "1" --> "0..*" PluginParameter : describes input
+DataSourcePlugin ..> Graph : <<create>>
+DataSourcePlugin ..> InvalidParameterError : <<throws>>
+DataSourcePlugin ..> DataSourceError : <<throws>>
+VisualizerPlugin ..> Graph : <<use>>
+ConfigurableVisualizer ..> Node : <<use>>
+ConfigurableVisualizer ..> Edge : <<use>>
+
+' =====================================================================
+' RELATIONS - platform
+' =====================================================================
+GraphService "1" *-- "1" PluginRegistry
+GraphService "1" *-- "1" WorkspaceManager
+GraphService ..> DataSourcePlugin : load()
+GraphService ..> VisualizerPlugin : render()
+PluginRegistry ..> PluginLoader : <<use>>
+PluginLoader ..> Plugin : <<create>>
+PluginRegistry "1" o-- "0..*" DataSourcePlugin
+PluginRegistry "1" o-- "0..*" VisualizerPlugin
+
+WorkspaceManager "1" *-- "0..*" Workspace
+Workspace "1" --> "1" Graph : source_graph
+Workspace "1" o-- "0..*" GraphQuery : queries
+
+GraphQuery <|-- SearchQuery
+GraphQuery <|-- FilterQuery
+GraphQuery ..> Graph : subgraph()
+FilterQuery --> Comparator
+FilterQuery ..> ValueConverter : <<use>>
+FilterQuery ..> InvalidQueryError : <<throws>>
+FilterQuery ..> FilterTypeError : <<throws>>
+InvalidQueryError <|-- FilterTypeError
+
+' =====================================================================
+' RELATIONS - concrete plugins
+' =====================================================================
+DataSourcePlugin <|-- JsonDataSourcePlugin
+DataSourcePlugin <|-- CsvDataSourcePlugin
+ConfigurableVisualizer <|-- SimpleVisualizerPlugin
+ConfigurableVisualizer <|-- BlockVisualizerPlugin
+
+JsonDataSourcePlugin ..> JsonGraphBuilder : <<use>>
+CsvDataSourcePlugin ..> CsvGraphBuilder : <<use>>
+JsonGraphBuilder ..> Graph : <<create>>
+CsvGraphBuilder ..> Graph : <<create>>
+JsonGraphBuilder ..> ValueConverter : <<use>>
+CsvGraphBuilder ..> ValueConverter : <<use>>
+
+' =====================================================================
+' RELATIONS - tests (Stub objects)
+' =====================================================================
+DataSourcePlugin <|-- StubDataSourcePlugin
+VisualizerPlugin <|-- StubVisualizerPlugin
+TestPluginCommunication ..> GraphService
+TestPluginCommunication ..> StubDataSourcePlugin
+TestPluginCommunication ..> StubVisualizerPlugin
+TestSearchAndFilter ..> SearchQuery
+TestSearchAndFilter ..> FilterQuery
+TestGraphModel ..> Graph
+
+' =====================================================================
+' RELATIONS - graph_explorer
+' =====================================================================
+PlatformConfig "1" --> "1" GraphService
+views ..> PlatformConfig : <<use>>
+views ..> PluginError : <<catches>>
+views ..> InvalidQueryError : <<catches>>
+
+note right of PlatformConfig
+  graph_explorer depends on the platform and on all
+  installed plugins (virtualenv). Plugins are NOT
+  imported directly: PluginLoader discovers them via
+  entry points (groups graph.data_source and
+  graph.visualizer).
+  The graph is kept in memory inside this AppConfig.
+end note
+
+@enduml
