@@ -1,62 +1,25 @@
-# Use simple Stub/Fake objects -> waiting for api.
-
 from datetime import date
 
 import pytest
 
+from api.model import Edge, Graph, Node
 from core.exceptions import InvalidQueryError
 from core.graph_query import GraphQuery
 from core.search_query import SearchQuery
 
-# TODO(api): replace with real classes
-# from api.model import Graph, Node, Edge
-
-
-class FakeNode:
-    def __init__(self, node_id, **attributes):
-        self.id = node_id
-        self.attributes = attributes
-
-
-class FakeEdge:
-    def __init__(self, edge_id, source, target):
-        self.id = edge_id
-        self.source = source
-        self.target = target
-
-
-class FakeGraph:
-    def __init__(self, nodes, edges=()):
-        self._nodes = list(nodes)
-        self._edges = list(edges)
-
-    def nodes(self):
-        return list(self._nodes)
-
-    def edges(self):
-        return list(self._edges)
-
-    def subgraph(self, nodes):
-        kept = list(nodes)
-        kept_ids = {n.id for n in kept}
-        edges = [
-            e for e in self._edges
-            if e.source.id in kept_ids and e.target.id in kept_ids
-        ]
-        return FakeGraph(kept, edges)
-
 
 @pytest.fixture
 def graph():
-    alice = FakeNode("1", name="Alice", city="Belgrade", years=30)
-    bob = FakeNode("2", name="Bob", city="Novi Sad", years=25)
-    carol = FakeNode("3", name="Carol", city="Belgrade", joined=date(2024, 3, 15))
-    edges = [
-        FakeEdge("e1", alice, bob),
-        FakeEdge("e2", alice, carol),
-        FakeEdge("e3", bob, carol),
-    ]
-    return FakeGraph([alice, bob, carol], edges)
+    g = Graph(directed=True)
+    alice = Node("1", {"name": "Alice", "city": "Belgrade", "years": 30})
+    bob = Node("2", {"name": "Bob", "city": "Novi Sad", "years": 25})
+    carol = Node("3", {"name": "Carol", "city": "Belgrade", "joined": date(2024, 3, 15)})
+    for node in (alice, bob, carol):
+        g.add_node(node)
+    g.add_edge(Edge("e1", alice, bob))
+    g.add_edge(Edge("e2", alice, carol))
+    g.add_edge(Edge("e3", bob, carol))
+    return g
 
 
 def ids(g):
@@ -106,6 +69,18 @@ def test_result_contains_only_edges_between_matched_nodes(graph):
     assert [e.id for e in result.edges()] == ["e2"]
 
 
+def test_result_shares_node_objects_with_original(graph):
+    result = SearchQuery("bob").apply(graph)
+    assert result.get_node("2") is graph.get_node("2")
+
+
+@pytest.mark.parametrize("directed", [True, False])
+def test_result_keeps_directedness(directed):
+    g = Graph(directed=directed)
+    g.add_node(Node("1", {"name": "Alice"}))
+    assert SearchQuery("alice").apply(g).is_directed() is directed
+
+
 def test_returns_new_graph_and_leaves_original_untouched(graph):
     result = SearchQuery("bob").apply(graph)
     assert result is not graph
@@ -123,6 +98,10 @@ def test_no_results_returns_empty_graph(graph):
 def test_empty_query_raises(text):
     with pytest.raises(InvalidQueryError):
         SearchQuery(text)
+
+
+def test_search_on_empty_graph_returns_empty_graph():
+    assert SearchQuery("x").apply(Graph()).nodes() == []
 
 
 def test_successive_search_on_previous_result(graph):
