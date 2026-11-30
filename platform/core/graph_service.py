@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
     #   GraphService uses only these methods of the registry:
     #   get_data_source(identifier), get_visualizer(identifier), data_sources(), visualizers().
-    # from core.plugin_registry import PluginRegistry
+    from core.plugins.registry import PluginRegistry
 
 
 class GraphService:
@@ -23,7 +23,6 @@ class GraphService:
     #   search / filter / undo / reset --> change the current graph of the workspace
     #   current graph --render()--> visualizer plugin --> HTML string
 
-    # TODO(plugin-registry): implement PluginRegistry (plugin loading issue).
     def __init__(self, registry: PluginRegistry, workspaces: WorkspaceManager | None = None) -> None:
         self._registry = registry
         self._workspaces = workspaces if workspaces is not None else WorkspaceManager()

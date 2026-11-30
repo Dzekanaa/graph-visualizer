@@ -6,9 +6,11 @@ import pytest
 from api.exceptions import InvalidParameterError, PluginError
 from api.model import Graph
 from api.plugin import DataSourcePlugin, PluginParameter, VisualizerPlugin
+from core.exceptions import FilterTypeError, InvalidQueryError
+from core.graph_service import GraphService
 from core.plugins import PluginLoader, PluginNotFoundError, PluginRegistry
-from stub_data_source.plugin import StubDataSourcePlugin
-from stub_visualizer.plugin import StubVisualizerPlugin
+from tests.stubs import StubDataSourcePlugin
+from tests.stubs import StubVisualizerPlugin
 
 DATA_SOURCE_ID = "stub-data-source"
 VISUALIZER_ID = "stub-visualizer"
@@ -47,11 +49,18 @@ def visualizer(registry) -> StubVisualizerPlugin:
     return registry.get_visualizer(VISUALIZER_ID)
 
 
-# TODO: once GraphService / WorkspaceManager and SearchQuery / FilterQuery exist
+@pytest.fixture
+def service(registry) -> GraphService:
+    return GraphService(registry)
 
-def _subgraph_where(graph: Graph, predicate) -> Graph:
-    """Stand-in for the platform's search/filter: keep the nodes that match."""
-    return graph.subgraph([n for n in graph.nodes() if predicate(n)])
+
+@pytest.fixture
+def workspace(service):
+    return service.create_workspace(DATA_SOURCE_ID, {})
+
+
+def ids(graph: Graph) -> list[str]:
+    return [n.id for n in graph.nodes()]
 
 
 #1. finds and loads the stub
@@ -141,42 +150,155 @@ def test_the_same_graph_can_be_shown_by_several_visualizers(registry, data_sourc
     assert second.received_graph is graph
 
 
-#4. subgraph after search/filter
-def test_visualizer_receives_the_subgraph_after_a_filter(data_source, visualizer):
-    graph = data_source.load({})
-    filtered = _subgraph_where(graph, lambda n: n.get_attribute("age") > 28)  # age > 28
+#4. subgraph after search/filter (real GraphService, SearchQuery, FilterQuery)
+def test_visualizer_receives_the_subgraph_after_a_filter(service, workspace, visualizer):
+    service.filter(workspace.id, "age > 28")
 
-    visualizer.render(filtered)
+    service.visualize(workspace.id, VISUALIZER_ID)
 
-    assert visualizer.received_graph is filtered
-    assert [n.id for n in visualizer.received_graph.nodes()] == ["n1", "n3"]
+    assert visualizer.received_graph is workspace.current_graph()
+    assert ids(visualizer.received_graph) == ["n1", "n3"]
     assert [e.id for e in visualizer.received_graph.edges()] == ["e3"]  # n3 -> n1
 
 
-def test_visualizer_receives_the_subgraph_after_a_search(data_source, visualizer):
-    graph = data_source.load({})
-    found = _subgraph_where(  # search "1.8": contains on the value of any attribute
-        graph, lambda n: any("1.8" in str(v) for v in n.attributes.values())
-    )
+def test_visualizer_receives_the_subgraph_after_a_search(service, workspace, visualizer):
+    service.search(workspace.id, "1.8")  # contains on the value of any attribute
 
-    visualizer.render(found)
+    service.visualize(workspace.id, VISUALIZER_ID)
 
-    assert [n.id for n in visualizer.received_graph.nodes()] == ["n2"]
+    assert ids(visualizer.received_graph) == ["n2"]
     assert visualizer.received_graph.edges() == []
 
 
-def test_successive_queries_each_reach_the_visualizer(data_source, visualizer):
-    graph = data_source.load({})
-    g2 = _subgraph_where(graph, lambda n: n.get_attribute("age") > 28)  # filter
-    g3 = _subgraph_where(g2, lambda n: n.get_attribute("age") > 35)  # filter again
+def test_filter_value_is_converted_to_the_type_of_the_attribute(service, workspace, visualizer):
+    service.filter(workspace.id, "birthday < 1990-01-01")  # date
+    service.visualize(workspace.id, VISUALIZER_ID)
+    assert ids(visualizer.received_graph) == ["n3"]
 
-    for current in (graph, g2, g3):
-        visualizer.render(current)
+    service.reset(workspace.id)
+    service.filter(workspace.id, "height >= 1.72")  # float
+    service.visualize(workspace.id, VISUALIZER_ID)
+    assert sorted(ids(visualizer.received_graph)) == ["n2", "n3"]
+
+
+def test_search_without_results_still_reaches_the_visualizer(service, workspace, visualizer):
+    service.search(workspace.id, "no such text")
+
+    html = service.visualize(workspace.id, VISUALIZER_ID)
+
+    assert html == StubVisualizerPlugin.HTML
+    assert visualizer.received_graph.nodes() == []
+    assert visualizer.received_graph.edges() == []
+
+
+def test_successive_queries_each_reach_the_visualizer(service, workspace, visualizer):
+    graph = workspace.source_graph
+
+    service.visualize(workspace.id, VISUALIZER_ID)
+    service.filter(workspace.id, "age > 28")
+    g2 = workspace.current_graph()
+    service.visualize(workspace.id, VISUALIZER_ID)
+    service.filter(workspace.id, "age > 35")
+    g3 = workspace.current_graph()
+    service.visualize(workspace.id, VISUALIZER_ID)
 
     assert visualizer.render_count == 3
     assert visualizer.received_graph is g3
-    assert [n.id for n in g3.nodes()] == ["n3"]
+    assert ids(g2) == ["n1", "n3"]
+    assert ids(g3) == ["n3"]
     assert len(graph.nodes()) == 3  # the original graph is not changed
+
+
+def test_undo_and_reset_send_the_earlier_graphs_to_the_visualizer(service, workspace, visualizer):
+    service.filter(workspace.id, "age > 28")
+    g2 = workspace.current_graph()
+    service.search(workspace.id, "jova")
+
+    service.undo(workspace.id)
+    service.visualize(workspace.id, VISUALIZER_ID)
+    assert visualizer.received_graph is g2
+
+    service.reset(workspace.id)
+    service.visualize(workspace.id, VISUALIZER_ID)
+    assert visualizer.received_graph is workspace.source_graph
+    assert ids(visualizer.received_graph) == ["n1", "n2", "n3"]
+
+
+def test_failed_query_does_not_change_what_the_visualizer_gets(service, workspace, visualizer):
+    service.filter(workspace.id, "age > 28")
+    before = workspace.current_graph()
+
+    with pytest.raises(FilterTypeError):
+        service.filter(workspace.id, "age > abc")
+    with pytest.raises(InvalidQueryError):
+        service.filter(workspace.id, "age = 30")
+    with pytest.raises(InvalidQueryError):
+        service.search(workspace.id, "   ")
+    service.visualize(workspace.id, VISUALIZER_ID)
+
+    assert visualizer.received_graph is before
+    assert ids(visualizer.received_graph) == ["n1", "n3"]
+
+
+#6. the whole path through the service: data source -> workspace -> visualizer
+def test_service_lists_the_plugins_found_by_the_platform(service, data_source, visualizer):
+    assert service.list_data_sources() == [data_source]
+    assert service.list_visualizers() == [visualizer]
+
+
+def test_service_passes_the_parameters_to_the_data_source(service, data_source):
+    workspace = service.create_workspace(DATA_SOURCE_ID, {"name_prefix": "#"})
+
+    assert data_source.load_count == 1
+    assert data_source.received_params == {"name_prefix": "#"}
+    assert workspace.parameters == {"name_prefix": "#"}
+    assert [n.get_attribute("name") for n in workspace.source_graph.nodes()] == [
+        "#Ana",
+        "#Pera",
+        "#Jova",
+    ]
+
+
+def test_service_sends_the_loaded_graph_to_the_visualizer(service, workspace, visualizer):
+    html = service.visualize(workspace.id, VISUALIZER_ID)
+
+    assert html == StubVisualizerPlugin.HTML
+    assert visualizer.received_graph is workspace.source_graph
+    assert ids(visualizer.received_graph) == ["n1", "n2", "n3"]
+    assert visualizer.received_graph.has_cycle()
+
+
+def test_service_can_use_several_visualizers_for_one_workspace(registry, service, workspace):
+    class SecondVisualizer(StubVisualizerPlugin):
+        def identifier(self) -> str:
+            return "second-visualizer"
+
+        def render(self, graph: Graph) -> str:
+            super().render(graph)
+            return "<p>second</p>"
+
+    second = SecondVisualizer()
+    registry.register_visualizer(second)
+    service.filter(workspace.id, "age > 28")
+
+    first_html = service.visualize(workspace.id, VISUALIZER_ID)
+    second_html = service.visualize(workspace.id, "second-visualizer")
+
+    assert first_html == StubVisualizerPlugin.HTML
+    assert second_html == "<p>second</p>"
+    assert second.received_graph is workspace.current_graph()
+
+
+def test_workspaces_are_independent(service, visualizer):
+    first = service.create_workspace(DATA_SOURCE_ID, {})
+    second = service.create_workspace(DATA_SOURCE_ID, {})
+
+    service.filter(first.id, "age > 28")
+    service.visualize(second.id, VISUALIZER_ID)
+
+    assert ids(first.current_graph()) == ["n1", "n3"]
+    assert ids(second.current_graph()) == ["n1", "n2", "n3"]
+    assert ids(visualizer.received_graph) == ["n1", "n2", "n3"]
 
 
 #5. unknown plugin / bad parameters
@@ -228,3 +350,28 @@ def test_a_failed_load_does_not_break_the_next_one(data_source):
     graph = data_source.load({})
 
     assert len(graph.nodes()) == 3
+
+
+def test_service_reports_an_unknown_data_source(service):
+    with pytest.raises(PluginNotFoundError, match="json-data-source"):
+        service.create_workspace("json-data-source", {})
+
+    assert service.list_workspaces() == []
+
+
+def test_service_reports_an_unknown_visualizer(service, workspace):
+    with pytest.raises(PluginNotFoundError, match="block-visualizer"):
+        service.visualize(workspace.id, "block-visualizer")
+
+    assert service.get_workspace(workspace.id) is workspace  # the workspace is still there
+
+
+def test_invalid_parameters_do_not_create_a_workspace(service, data_source):
+    with pytest.raises(InvalidParameterError, match="unknown"):
+        service.create_workspace(DATA_SOURCE_ID, {"unknown": "x"})
+
+    assert data_source.load_count == 1  # the call reached the plugin
+    assert service.list_workspaces() == []
+
+    workspace = service.create_workspace(DATA_SOURCE_ID, {})  # the service still works
+    assert service.list_workspaces() == [workspace]
