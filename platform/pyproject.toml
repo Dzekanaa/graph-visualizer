@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graph-platform"
+version = "0.1.0"
+description = "Platform (core) of the Graph Visualizer: plugin registry and graph operations"
+requires-python = ">=3.10"
+dependencies = ["graph-api"]
+
+[tool.setuptools.packages.find]
+include = ["core*"]
