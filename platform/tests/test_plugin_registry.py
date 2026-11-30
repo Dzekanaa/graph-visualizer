@@ -9,8 +9,8 @@ from core.plugins import (
     PluginNotFoundError,
     PluginRegistry,
 )
-from stub_data_source.plugins import StubDataSourcePlugin
-from stub_data_source.plugins import StubVisualizerPlugin
+from stub_data_source.plugin import StubDataSourcePlugin
+from stub_visualizer.plugin import StubVisualizerPlugin
 
 
 class _FixedLoader(PluginLoader):
