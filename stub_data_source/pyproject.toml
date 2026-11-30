@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stub-data-source"
+version = "0.1.0"
+description = "Stub data source plugin used to test platform <-> plugin communication"
+requires-python = ">=3.10"
+dependencies = ["graph-api"]
+
+# The platform discovers the plugin through this entry point.
+[project.entry-points."graph.data_source"]
+stub-data-source = "stub_data_source.plugin:StubDataSourcePlugin"
+
+[tool.setuptools.packages.find]
+include = ["stub_data_source*"]
