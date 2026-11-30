@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stub-visualizer"
+version = "0.1.0"
+description = "Stub visualizer plugin used to test platform <-> plugin communication"
+requires-python = ">=3.10"
+dependencies = ["graph-api"]
+
+# The platform discovers the plugin through this entry point.
+[project.entry-points."graph.visualizer"]
+stub-visualizer = "stub_visualizer.plugin:StubVisualizerPlugin"
+
+[tool.setuptools.packages.find]
+include = ["stub_visualizer*"]
