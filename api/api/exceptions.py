@@ -1,8 +1,4 @@
-"""Exceptions raised by the api package.
-
-Plugin related exceptions (PluginError, InvalidParameterError,
-DataSourceError) are added here in the "Plugin API" issue.
-"""
+"""Exceptions raised by the api package."""
 
 
 class GraphError(Exception):
@@ -19,3 +15,15 @@ class NodeNotFoundError(GraphError):
 
 class EdgeNotFoundError(GraphError):
     """The requested edge does not exist in the graph."""
+
+
+class PluginError(Exception):
+    """Base class for all plugin related errors."""
+
+
+class InvalidParameterError(PluginError):
+    """Plugin input parameters are missing, unknown or of the wrong type."""
+
+
+class DataSourceError(PluginError):
+    """A data source plugin failed to load or parse its data."""
