@@ -2,8 +2,8 @@ import logging
 from importlib.metadata import EntryPoint
 
 from core.plugins import PluginLoader
-from stub_data_source.plugin import StubDataSourcePlugin
-from stub_visualizer.plugin import StubVisualizerPlugin
+from stub_data_source.plugins import StubDataSourcePlugin
+from stub_data_source.plugins import StubVisualizerPlugin
 
 
 class FakeEntryPoint:
