@@ -7,7 +7,6 @@ from typing import Any
 
 from api.model import Edge, Graph, Node
 from api.plugin import DataSourcePlugin, PluginParameter, VisualizerPlugin
-from core.plugins import PluginRegistry
 
 
 def make_graph() -> Graph:
@@ -64,13 +63,21 @@ class StubVisualizerPlugin(VisualizerPlugin):
         return self.html_to_return
 
 
-class StubRegistry(PluginRegistry):
-    # The real PluginRegistry, pre-filled with the given plugin instances.
-    # Name and constructor are kept, so the tests that already use
-    # StubRegistry([source], [visualizer]) do not have to change.
+class StubRegistry:
+    # TODO(plugin-registry): replace with the real PluginRegistry when it is implemented.
+    #   Same methods that GraphService uses: get_data_source, get_visualizer, data_sources, visualizers.
     def __init__(self, data_sources=(), visualizers=()) -> None:
-        super().__init__()
-        for data_source in data_sources:
-            self.register_data_source(data_source)
-        for visualizer in visualizers:
-            self.register_visualizer(visualizer)
+        self._data_sources = {p.identifier(): p for p in data_sources}
+        self._visualizers = {p.identifier(): p for p in visualizers}
+
+    def get_data_source(self, identifier: str) -> DataSourcePlugin:
+        return self._data_sources[identifier]
+
+    def get_visualizer(self, identifier: str) -> VisualizerPlugin:
+        return self._visualizers[identifier]
+
+    def data_sources(self) -> list[DataSourcePlugin]:
+        return list(self._data_sources.values())
+
+    def visualizers(self) -> list[VisualizerPlugin]:
+        return list(self._visualizers.values())
