@@ -77,5 +77,25 @@ class FilterQuery(GraphQuery):
             ) from None
 
     def apply(self, graph: Graph) -> Graph:
-        # TODO(feature-filter): the filtering of a graph is a separate issue; not part of the parser.
-        raise NotImplementedError("FilterQuery.apply is implemented in the filter issue.")
+        # Keeps nodes whose attribute satisfies the condition; nodes without the attribute
+        # or with a value of an unconvertible type do not match.
+        # FilterTypeError is raised only if the conversion fails for EVERY node that has the attribute.
+        matching = []
+        checked = failed = 0
+        error = None
+        for node in graph.nodes():
+            if not node.has_attribute(self.attribute):
+                continue
+            checked += 1
+            value = node.get_attribute(self.attribute)
+            try:
+                typed = self.convert_value_for(value)
+            except FilterTypeError as e:
+                failed += 1
+                error = e
+                continue
+            if self.comparator.compare(value, typed):
+                matching.append(node)
+        if checked and failed == checked:
+            raise error
+        return graph.subgraph(matching)
